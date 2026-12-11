@@ -1,0 +1,64 @@
+{
+    "name": "taste-lab/laravel-decisions",
+    "description": "Typed Laravel client for OpenRouter's Decisions API (TypeSafe Jev and other decision models).",
+    "type": "library",
+    "license": "MIT",
+    "keywords": [
+        "laravel",
+        "openrouter",
+        "decisions",
+        "jev",
+        "typesafe",
+        "ai"
+    ],
+    "require": {
+        "php": "^8.4",
+        "guzzlehttp/guzzle": "^7.8",
+        "illuminate/cache": "^12.0|^13.0",
+        "illuminate/contracts": "^12.0|^13.0",
+        "illuminate/events": "^12.0|^13.0",
+        "illuminate/http": "^12.0|^13.0",
+        "illuminate/support": "^12.0|^13.0"
+    },
+    "require-dev": {
+        "larastan/larastan": "^3.0",
+        "laravel/pint": "^1.20",
+        "orchestra/testbench": "^10.0|^11.0",
+        "pestphp/pest": "^4.0",
+        "pestphp/pest-plugin-laravel": "^4.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "TasteLab\\Decisions\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "TasteLab\\Decisions\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "vendor/bin/pest",
+        "lint": "vendor/bin/pint --test",
+        "format": "vendor/bin/pint",
+        "analyse": "vendor/bin/phpstan analyse"
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "TasteLab\\Decisions\\DecisionsServiceProvider"
+            ],
+            "aliases": {
+                "Decisions": "TasteLab\\Decisions\\Facades\\Decisions"
+            }
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
