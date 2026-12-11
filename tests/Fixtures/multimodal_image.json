@@ -1,0 +1,26 @@
+{
+  "id": "gen-dec-1791209504-cXRBLHSCBmsjQX93jkWe",
+  "model": "typesafe/jev-1.14-20260917",
+  "provider": "TypeSafe",
+  "answers": {
+    "matches_title": {
+      "type": "noul",
+      "noul": 0.8607
+    },
+    "color": {
+      "type": "choice",
+      "choice": "red",
+      "probabilities": {
+        "red": 0.9844,
+        "green": 0.008,
+        "blue": 0.0076
+      },
+      "confidence": 0.9536
+    }
+  },
+  "usage": {
+    "input_tokens": 289,
+    "output_tokens": 0,
+    "cost": 0.00002601
+  }
+}

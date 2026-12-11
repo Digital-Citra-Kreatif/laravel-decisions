@@ -1,0 +1,26 @@
+{
+  "id": "gen-dec-1791300001-boxExample",
+  "model": "typesafe/jev-1.14-20260917",
+  "provider": "TypeSafe",
+  "answers": {
+    "product_visible": {
+      "type": "noul",
+      "noul": 0.97
+    },
+    "product": {
+      "type": "box",
+      "box": {
+        "top": 0.49,
+        "bottom": 0.89,
+        "left": 0.58,
+        "right": 0.96
+      },
+      "confidence": 0.93
+    }
+  },
+  "usage": {
+    "input_tokens": 310,
+    "output_tokens": 21,
+    "cost": 0.00001302
+  }
+}

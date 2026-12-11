@@ -1,0 +1,27 @@
+{
+  "id": "gen-dec-1791400002-scoreLevels",
+  "model": "openai/gpt-6-luna-decisions",
+  "provider": "OpenAI",
+  "answers": {
+    "bug_severity": {
+      "type": "score",
+      "score": 1.48,
+      "confidence": 0.28,
+      "legend": {
+        "0": "Cosmetic; no impact to functionality",
+        "1": "Broken or degraded feature, but workaround exists",
+        "2": "Blocking issue; no workaround exists"
+      },
+      "probabilities": {
+        "0": 0.0,
+        "1": 0.52,
+        "2": 0.48
+      }
+    }
+  },
+  "usage": {
+    "input_tokens": 341,
+    "output_tokens": 20,
+    "cost": 0.00001705
+  }
+}

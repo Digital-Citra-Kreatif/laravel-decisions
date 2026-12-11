@@ -1,0 +1,19 @@
+{
+  "id": "gen-dec-1791500003-refusal",
+  "model": "typesafe/jev-1.14-20260917",
+  "provider": "TypeSafe",
+  "answers": {
+    "safe": {
+      "type": "noul",
+      "noul": 0.12
+    },
+    "restricted": {
+      "type": "refusal"
+    }
+  },
+  "usage": {
+    "input_tokens": 180,
+    "output_tokens": 10,
+    "cost": 0.00000756
+  }
+}
