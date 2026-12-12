@@ -9,12 +9,18 @@ final class ScoreAnswer implements DecisionAnswer
     /**
      * @param  array<int|string, float>  $probabilities
      * @param  array<int|string, mixed>  $legend
+     * @param  float|null  $scaleValue  Scale value equivalent to $position when the
+     *                                  question declared numeric scale keys (e.g. a 1..5 scale:
+     *                                  position 3.0 is scale value 4.0). Null for legacy
+     *                                  answers built without question context; use
+     *                                  {@see effectiveScaleValue()} which falls back to $position.
      */
     public function __construct(
         public readonly float $position,
         public readonly array $probabilities,
         public readonly float $confidence,
         public readonly array $legend = [],
+        public readonly float|int|null $scaleValue = null,
     ) {}
 
     public function type(): string
@@ -49,13 +55,30 @@ final class ScoreAnswer implements DecisionAnswer
         return $this->position / ($count - 1);
     }
 
+    /**
+     * The scale value equivalent to {@see $position} on the scale the
+     * question declared (e.g. 4.0 on a 1..5 scale for position 3.0).
+     *
+     * Falls back to the raw 0-based position for legacy answers that were
+     * built without question context (no declared scale keys).
+     */
+    public function effectiveScaleValue(): float
+    {
+        return $this->scaleValue !== null ? (float) $this->scaleValue : $this->position;
+    }
+
+    /**
+     * Nearest 0-based level index. This is an index into the level list,
+     * NOT a value on a declared 1-based (or otherwise offset) scale; use
+     * {@see effectiveScaleValue()} for the declared scale value.
+     */
     public function nearestLevel(): int
     {
         return (int) round($this->position);
     }
 
     /**
-     * @return array{type: string, score: float, probabilities: array<int|string, float>, confidence: float, legend?: array<int|string, mixed>}
+     * @return array{type: string, score: float, probabilities: array<int|string, float>, confidence: float, legend?: array<int|string, mixed>, scale?: float}
      */
     public function toArray(): array
     {
@@ -65,6 +88,10 @@ final class ScoreAnswer implements DecisionAnswer
             'probabilities' => $this->probabilities,
             'confidence' => $this->confidence,
         ];
+
+        if ($this->scaleValue !== null) {
+            $data['scale'] = (float) $this->scaleValue;
+        }
 
         if ($this->legend !== []) {
             $data['legend'] = $this->legend;

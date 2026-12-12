@@ -21,6 +21,7 @@ use TasteLab\Decisions\Answers\BoxEdges;
 use TasteLab\Decisions\Answers\ChoiceAnswer;
 use TasteLab\Decisions\Answers\DecisionAnswer;
 use TasteLab\Decisions\Answers\NoulAnswer;
+use TasteLab\Decisions\Answers\RefusalAnswer;
 use TasteLab\Decisions\Answers\ScoreAnswer;
 use TasteLab\Decisions\Events\DecisionAttempted;
 use TasteLab\Decisions\Events\DecisionCacheHit;
@@ -226,10 +227,17 @@ final class DecisionsManager
             $cached = $this->cacheStore($request)->get($cacheKey);
 
             if (is_array($cached)) {
-                $response = $this->wireFormat->decodeResponse($cached, $request, latencyMs: 0.0, fromCache: true);
-                $this->events->dispatch(new DecisionCacheHit($cacheKey, $request, $response));
+                try {
+                    $response = $this->wireFormat->decodeResponse($cached, $request, latencyMs: 0.0, fromCache: true);
+                    $this->events->dispatch(new DecisionCacheHit($cacheKey, $request, $response));
 
-                return $response;
+                    return $response;
+                } catch (DecisionResponseException) {
+                    // A previously cached payload that no longer validates
+                    // against the request must never be served: evict it and
+                    // fall through to a live call (which may fail over).
+                    $this->cacheStore($request)->forget($cacheKey);
+                }
             }
         }
 
@@ -319,7 +327,11 @@ final class DecisionsManager
 
                     $this->dispatchAttempt($model, $globalAttempt, true, null, $status, $decisionResponse, $latencyMs, $request);
 
-                    if ($request->cacheEnabled && $cacheKey !== null) {
+                    // Invalid output never reaches here (decodeResponse throws,
+                    // triggering failover above), so it is never cached. Refusals
+                    // are valid but model-specific: do not cache them either, so
+                    // a later request may still be answered by another model.
+                    if ($request->cacheEnabled && $cacheKey !== null && ! $this->containsRefusal($decisionResponse)) {
                         $this->storeInCache($request, $cacheKey, $json);
                     }
 
@@ -461,8 +473,20 @@ final class DecisionsManager
         array $probabilities = [],
         ?float $confidence = null,
         array $legend = [],
+        float|int|null $scaleValue = null,
     ): ScoreAnswer {
-        return new ScoreAnswer($position, $probabilities, $confidence ?? 1.0, $legend);
+        return new ScoreAnswer($position, $probabilities, $confidence ?? 1.0, $legend, $scaleValue);
+    }
+
+    private function containsRefusal(DecisionResponse $response): bool
+    {
+        foreach ($response->answers as $answer) {
+            if ($answer instanceof RefusalAnswer) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function boxAnswer(

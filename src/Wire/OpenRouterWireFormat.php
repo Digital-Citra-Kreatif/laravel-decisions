@@ -33,6 +33,19 @@ use TasteLab\Decisions\State\ImageInput;
 final class OpenRouterWireFormat
 {
     /**
+     * Rounding tolerance for probabilities/confidences: values within this
+     * distance outside [0, 1] (e.g. 1.0000001 from provider rounding) are
+     * accepted and clamped; anything further out is invalid output.
+     */
+    private const float PROBABILITY_TOLERANCE = 0.01;
+
+    /**
+     * Tolerance for probability-map sums: rounded provider output commonly
+     * sums to 0.99 or 1.01 (e.g. thirds). Sums further from 1 are invalid.
+     */
+    private const float SUM_TOLERANCE = 0.02;
+
+    /**
      * Build the JSON request body for POST /api/alpha/decisions.
      *
      * @return array<string, mixed>
@@ -368,35 +381,42 @@ final class OpenRouterWireFormat
         }
 
         return match ($type) {
-            'choice' => $this->decodeChoiceAnswer($name, $data),
+            'choice' => $this->decodeChoiceAnswer($name, $data, $question),
             'noul' => $this->decodeNoulAnswer($name, $data),
-            'score' => $this->decodeScoreAnswer($name, $data),
+            'score' => $this->decodeScoreAnswer($name, $data, $question),
             'box' => $this->decodeBoxAnswer($name, $data),
             default => throw new DecisionResponseException("Unsupported answer type [{$type}] for [{$name}]."),
         };
     }
 
     /**
+     * Validate a choice answer against the options declared on the
+     * original question. Undeclared choices, undeclared probability keys,
+     * non-finite/out-of-range probabilities and sums far from 1 are
+     * invalid output (DecisionResponseException), never a refusal.
+     *
      * @param  array<mixed>  $data
      */
-    private function decodeChoiceAnswer(string $name, array $data): ChoiceAnswer
+    private function decodeChoiceAnswer(string $name, array $data, Question $question): ChoiceAnswer
     {
-        if (! isset($data['choice']) || ! is_string($data['choice'])) {
+        if (! isset($data['choice']) || ! is_string($data['choice']) || trim($data['choice']) === '') {
             throw new DecisionResponseException("Choice answer for [{$name}] is missing [choice].");
         }
 
-        $probabilities = [];
+        $declared = $question instanceof Choice ? $question->optionKeys() : [];
 
-        if (isset($data['probabilities']) && is_array($data['probabilities'])) {
-            foreach ($data['probabilities'] as $option => $probability) {
-                $probabilities[(string) $option] = (float) $probability;
-            }
+        if ($declared !== [] && ! in_array($data['choice'], $declared, true)) {
+            throw new DecisionResponseException(
+                "Choice answer for [{$name}] returned undeclared choice [{$data['choice']}]."
+            );
         }
+
+        $probabilities = $this->decodeProbabilityMap($name, $data, $declared);
 
         return new ChoiceAnswer(
             choice: $data['choice'],
             probabilities: $probabilities,
-            confidence: (float) ($data['confidence'] ?? 0.0),
+            confidence: $this->decodeConfidence($name, $data),
         );
     }
 
@@ -410,37 +430,67 @@ final class OpenRouterWireFormat
         }
 
         return new NoulAnswer(
-            probability: (float) $data['noul'],
-            rawConfidence: isset($data['confidence']) && is_numeric($data['confidence'])
-                ? (float) $data['confidence']
-                : null,
+            probability: $this->probability01($name, 'noul', $data['noul']),
+            rawConfidence: isset($data['confidence']) ? $this->decodeConfidence($name, $data) : null,
         );
     }
 
     /**
+     * Validate a score answer against the levels declared on the original
+     * question and expose the declared scale value alongside the raw
+     * 0-based position (see ScoreAnswer::$scaleValue).
+     *
      * @param  array<mixed>  $data
      */
-    private function decodeScoreAnswer(string $name, array $data): ScoreAnswer
+    private function decodeScoreAnswer(string $name, array $data, Question $question): ScoreAnswer
     {
         if (! isset($data['score']) || ! is_numeric($data['score'])) {
             throw new DecisionResponseException("Score answer for [{$name}] is missing numeric [score].");
         }
 
-        $probabilities = [];
+        $position = (float) $data['score'];
 
-        if (isset($data['probabilities']) && is_array($data['probabilities'])) {
-            foreach ($data['probabilities'] as $level => $probability) {
-                $probabilities[$level] = (float) $probability;
-            }
+        if (! is_finite($position)) {
+            throw new DecisionResponseException("Score answer for [{$name}] has a non-finite [score].");
         }
+
+        $levelCount = $question instanceof Score ? count($question->levelList()) : 0;
+        $declaredKeys = $question instanceof Score ? $question->levelKeys() : [];
+
+        if ($levelCount > 0) {
+            $max = (float) ($levelCount - 1);
+
+            if ($position < -self::PROBABILITY_TOLERANCE || $position > $max + self::PROBABILITY_TOLERANCE) {
+                throw new DecisionResponseException(
+                    "Score answer for [{$name}] position [{$position}] is outside the declared level range [0, {$max}]."
+                );
+            }
+
+            $position = max(0.0, min($max, $position));
+        }
+
+        // Accept probability keys expressed either as 0-based level indexes
+        // or as the declared scale keys (e.g. 1..5); reject anything else.
+        $allowedKeys = [];
+
+        foreach ($declaredKeys as $key) {
+            $allowedKeys[] = (string) $key;
+        }
+
+        for ($i = 0; $levelCount > 0 && $i < $levelCount; $i++) {
+            $allowedKeys[] = (string) $i;
+        }
+
+        $probabilities = $this->decodeProbabilityMap($name, $data, array_values(array_unique($allowedKeys)));
 
         $legend = is_array($data['legend'] ?? null) ? $data['legend'] : [];
 
         return new ScoreAnswer(
-            position: (float) $data['score'],
+            position: $position,
             probabilities: $probabilities,
-            confidence: (float) ($data['confidence'] ?? 0.0),
+            confidence: $this->decodeConfidence($name, $data),
             legend: $legend,
+            scaleValue: $question instanceof Score ? $question->scaleValueForPosition($position) : null,
         );
     }
 
@@ -454,22 +504,111 @@ final class OpenRouterWireFormat
         }
 
         $box = $data['box'];
+        $edges = [];
 
         foreach (['top', 'bottom', 'left', 'right'] as $edge) {
             if (! isset($box[$edge]) || ! is_numeric($box[$edge])) {
                 throw new DecisionResponseException("Box answer for [{$name}] is missing numeric [{$edge}] edge.");
             }
+
+            $edges[$edge] = $this->probability01($name, "box.{$edge}", $box[$edge]);
+        }
+
+        if ($edges['top'] > $edges['bottom'] + self::PROBABILITY_TOLERANCE
+            || $edges['left'] > $edges['right'] + self::PROBABILITY_TOLERANCE) {
+            throw new DecisionResponseException("Box answer for [{$name}] has inverted edges.");
         }
 
         return new BoxAnswer(
             edges: new BoxEdges(
-                top: (float) $box['top'],
-                bottom: (float) $box['bottom'],
-                left: (float) $box['left'],
-                right: (float) $box['right'],
+                top: $edges['top'],
+                bottom: $edges['bottom'],
+                left: $edges['left'],
+                right: $edges['right'],
             ),
-            confidence: (float) ($data['confidence'] ?? 0.0),
+            confidence: $this->decodeConfidence($name, $data),
         );
+    }
+
+    /**
+     * Decode and validate an optional probability map.
+     *
+     * @param  array<mixed>  $data
+     * @param  list<string>  $declaredKeys  When non-empty, every key must be declared.
+     * @return array<string, float>
+     */
+    private function decodeProbabilityMap(string $name, array $data, array $declaredKeys): array
+    {
+        if (! isset($data['probabilities'])) {
+            return [];
+        }
+
+        if (! is_array($data['probabilities'])) {
+            throw new DecisionResponseException("Answer for [{$name}] has a non-array [probabilities] map.");
+        }
+
+        $probabilities = [];
+
+        foreach ($data['probabilities'] as $key => $probability) {
+            $keyString = (string) $key;
+
+            if ($declaredKeys !== [] && ! in_array($keyString, $declaredKeys, true)) {
+                throw new DecisionResponseException(
+                    "Answer for [{$name}] returned probability for undeclared key [{$keyString}]."
+                );
+            }
+
+            $probabilities[$keyString] = $this->probability01($name, "probabilities.{$keyString}", $probability);
+        }
+
+        if ($probabilities !== []) {
+            $sum = array_sum($probabilities);
+
+            if (abs($sum - 1.0) > self::SUM_TOLERANCE) {
+                throw new DecisionResponseException(
+                    sprintf('Answer for [%s] probabilities sum to %.4f, expected close to 1.', $name, $sum)
+                );
+            }
+        }
+
+        return $probabilities;
+    }
+
+    /**
+     * Validate a probability-like value: must be numeric and finite, within
+     * rounding tolerance of [0, 1]; returns the clamped value.
+     */
+    private function probability01(string $name, string $field, mixed $value): float
+    {
+        if (! is_numeric($value)) {
+            throw new DecisionResponseException("Answer for [{$name}] has a non-numeric [{$field}] value.");
+        }
+
+        $float = (float) $value;
+
+        if (! is_finite($float)) {
+            throw new DecisionResponseException("Answer for [{$name}] has a non-finite [{$field}] value.");
+        }
+
+        if ($float < -self::PROBABILITY_TOLERANCE || $float > 1.0 + self::PROBABILITY_TOLERANCE) {
+            throw new DecisionResponseException(
+                sprintf('Answer for [%s] field [%s] value %.4f is outside [0, 1].', $name, $field, $float)
+            );
+        }
+
+        return max(0.0, min(1.0, $float));
+    }
+
+    /**
+     * @param  array<mixed>  $data
+     */
+    private function decodeConfidence(string $name, array $data): float
+    {
+        if (! isset($data['confidence'])) {
+            return 0.0;
+        }
+
+        return $this->probability01($name, 'confidence', $data['confidence']);
     }
 
     /**
